@@ -17,8 +17,7 @@ int main(void) {
     
 
     // --- Chargement du modèle ---
-    // std::vector<Triangle> triangles = Scene::loadObj("assets/dragon_8k.obj", float3(0.f, 0.f, 0.f));
-    MeshInfo m1("assets/car.obj");
+    MeshInfo m1("assets/cottage.obj");
 
     int n = m1.triangles.size();
     std::cout << "Triangles loaded: " << n << "\n";
@@ -26,16 +25,16 @@ int main(void) {
 
     // --- Initialisation fenêtre ---
     InitWindow(width, height, "Software Rasterizer");
-    SetTargetFPS(500);
+    SetTargetFPS(300);
     // std::unordered_map<std::string, MaterialM> materials = loadMtl 
 
 
-    // m1.img = LoadImage("assets/Gun.png");        // ou LoadImageFromTexture si safe
-    // m1.pixels = LoadImageColors(m1.img);
-    // m1.texW = m1.img.width;
-    // m1.texH = m1.img.height;
-    // m1.hasTexture = (m1.pixels != nullptr);
-    m1.hasTexture = false;
+    m1.img = LoadImage("assets/cottage.png");
+    m1.pixels = LoadImageColors(m1.img);
+    m1.texW = m1.img.width;
+    m1.texH = m1.img.height;
+    m1.hasTexture = (m1.pixels != nullptr);
+    // m1.hasTexture = false;
 
 
     // --- Allocation du buffer couleur pour Raylib ---

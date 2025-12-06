@@ -872,59 +872,145 @@ float3 intersectNear(const float3& A, const float3& B, float nearPlane) {
     );
 }
 
+inline float2 intersect(const float2& A, const float2& B, float t) {
+    return A + t * (B - A);
+}
+
+
 std::vector<Triangle> clipTriangleNear(const Triangle& T, float nearPlane) {
-    std::vector<float3> inside;
-    std::vector<float3> outside;
+    // 1) Booleens : qui est devant le near plane ?
+    bool inA = (T.A.z >= nearPlane);
+    bool inB = (T.B.z >= nearPlane);
+    bool inC = (T.C.z >= nearPlane);
 
-    auto classify = [&](const float3& p) {
-        if (p.z >= nearPlane) inside.push_back(p);
-        else outside.push_back(p);
-    };
+    int insideCount = (int)inA + (int)inB + (int)inC;
 
-    classify(T.A);
-    classify(T.B);
-    classify(T.C);
-
-    // Cas 1 : tout devant → rien à faire
-    if (outside.empty()) {
-        return {T};
+    // Cas 1 : tout devant -> pas de clipping
+    if (insideCount == 3) {
+        return { T };
     }
 
-    // Cas 2 : tout derrière → triangle invisible
-    if (inside.empty()) {
+    // Cas 2 : tout derrière -> triangle invisible
+    if (insideCount == 0) {
         return {};
     }
 
-    // Cas 3 : 1 point devant, 2 derrières
-    if (inside.size() == 1) {
-        float3 A = inside[0];
-        float3 B = outside[0];
-        float3 C = outside[1];
+    // Helper : interpolation sur une arête (position + UV)
+    auto intersectVertex = [&](const float3& P1, const float3& P2,
+                               const float2& UV1, const float2& UV2,
+                               float nearPlane,
+                               float3& outP, float2& outUV) {
+        float t = (nearPlane - P1.z) / (P2.z - P1.z);
+        outP = float3(
+            P1.x + t * (P2.x - P1.x),
+            P1.y + t * (P2.y - P1.y),
+            nearPlane
+        );
+        outUV = float2(
+            UV1.x + t * (UV2.x - UV1.x),
+            UV1.y + t * (UV2.y - UV1.y)
+        );
+    };
 
-        float3 I1 = intersectNear(A, B, nearPlane);
-        float3 I2 = intersectNear(A, C, nearPlane);
+    std::vector<Triangle> result;
 
-        return { Triangle(A, I1, I2, T.n, T.color) };
+    // ----- Cas 3 : 1 point inside, 2 outside -----
+    if (insideCount == 1) {
+
+        float3 A, B, C;
+        float2 tA, tB, tC;
+
+        // On réorganise pour que A = point inside,
+        // B et C = outside, avec les bons UV associés.
+
+        if (inA) {
+            A = T.A; tA = T.tA;
+            B = T.B; tB = T.tB;
+            C = T.C; tC = T.tC;
+        } else if (inB) {
+            A = T.B; tA = T.tB;
+            B = T.C; tB = T.tC;
+            C = T.A; tC = T.tA;
+        } else { // inC
+            A = T.C; tA = T.tC;
+            B = T.A; tB = T.tA;
+            C = T.B; tC = T.tB;
+        }
+
+        // Intersections des arêtes A-B et A-C avec le near plane
+        float3 I1, I2;
+        float2 tI1, tI2;
+        intersectVertex(A, B, tA, tB, nearPlane, I1, tI1);
+        intersectVertex(A, C, tA, tC, nearPlane, I2, tI2);
+
+        // Un seul triangle "rétréci" : A, I1, I2 (ou autre ordre cohérent)
+        result.push_back(Triangle(
+            A,  I1, I2,
+            tA, tI1, tI2,
+            T.n, T.color
+        ));
+
+        return result;
     }
 
-    // Cas 4 : 2 points devant, 1 derrière
-    if (inside.size() == 2) {
-        float3 A = inside[0];
-        float3 B = inside[1];
-        float3 C = outside[0];
+    // ----- Cas 4 : 2 points inside, 1 outside -----
+    if (insideCount == 2) {
 
-        float3 I1 = intersectNear(A, C, nearPlane);
-        float3 I2 = intersectNear(B, C, nearPlane);
+        // On veut A,B = inside, C = outside, avec UV associés
 
-        // 2 triangles
-        return {
-            Triangle(A, B, I1, T.n, T.color),
-            Triangle(B, I2, I1, T.n, T.color)
-        };
+        float3 A, B, C;
+        float2 tA, tB, tC;
+
+        if (!inA) {
+            // B,C inside
+            A = T.B; tA = T.tB;
+            B = T.C; tB = T.tC;
+            C = T.A; tC = T.tA;
+        }
+        else if (!inB) {
+            // A,C inside
+            A = T.A; tA = T.tA;
+            B = T.C; tB = T.tC;
+            C = T.B; tC = T.tB;
+        }
+        else { // !inC
+            // A,B inside
+            A = T.A; tA = T.tA;
+            B = T.B; tB = T.tB;
+            C = T.C; tC = T.tC;
+        }
+
+        // Intersections des arêtes A-C et B-C
+        float3 I1, I2;
+        float2 tI1, tI2;
+        intersectVertex(A, C, tA, tC, nearPlane, I1, tI1);
+        intersectVertex(B, C, tB, tC, nearPlane, I2, tI2);
+
+        // On obtient un quad A-B-I2-I1 -> 2 triangles :
+        //
+        //  1) A, B, I1
+        //  2) B, I2, I1
+        //
+        // avec les UV correspondants
+
+        result.push_back(Triangle(
+            A,  B,  I1,
+            tA, tB, tI1,
+            T.n, T.color
+        ));
+
+        result.push_back(Triangle(
+            B,  I2, I1,
+            tB, tI2, tI1,
+            T.n, T.color
+        ));
+
+        return result;
     }
 
     return {};
 }
+
 
 inline bool isBackFaceCamera(const Triangle& T_cam) {
     float3 center = (T_cam.A + T_cam.B + T_cam.C) / 3.0f;
@@ -1067,7 +1153,6 @@ void Scene::renderAllBuff(const std::vector<Triangle>& triangles) {
 
 
 void Scene::renderMesh(MeshInfo& mesh, bool useBuff) {
-    // bind texture for this mesh
     currentTexels = mesh.pixels;
     currentTexW = mesh.texW;
     currentTexH = mesh.texH;
@@ -1080,7 +1165,6 @@ void Scene::renderMesh(MeshInfo& mesh, bool useBuff) {
     }
     
 
-    // optional: unbind
     currentTexels = nullptr;
     currentTexW = currentTexH = 0;
     currentHasTex = false;
