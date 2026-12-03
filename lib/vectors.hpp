@@ -7,11 +7,14 @@
 #include <iomanip>
 #include <string>
 
+float randomFloat();
+float randomFloatRange(float min, float max);
+
 // MARK: float2
 struct float2 {
     float x, y;
 
-    // Constructeurs
+    // Constructors
     float2();
     float2(float x_, float y_);
 
@@ -38,9 +41,6 @@ float2 operator*(const float2& v, float s);
 float2 operator*(float s, const float2& v);
 float2 operator/(const float2& v, float s);
 
-float randomFloat();
-float randomFloatRange(float min, float max);
-
 float2 randomFloat2(float xMin, float xMax, float yMin, float yMax);
 
 
@@ -50,14 +50,20 @@ struct float3 {
 
     // Constructeurs
     float3();
+    float3(float a);
     float3(float x_, float y_, float z_);
 
     // Opérateurs membres
     friend std::ostream& operator<<(std::ostream& stream, const float3& obj);
     float3 operator+(const float3& obj) const;
+    float3 operator-() const;
     float3 operator-(const float3& obj) const;
     void operator+=(const float3& obj);
     void operator-=(const float3& obj);
+    bool operator==(const float3& obj) const;
+    bool operator!=(const float3& obj) const;
+
+    std::string toString() const;
 
     // Méthodes
     float length_sqr() const;
@@ -88,6 +94,7 @@ struct float4 {
     // Opérateurs membres
     friend std::ostream& operator<<(std::ostream& stream, const float4& obj);
     float4 operator+(const float4& obj) const;
+    float4 operator-() const;
     float4 operator-(const float4& obj) const;
     void operator+=(const float4& obj);
     void operator-=(const float4& obj);

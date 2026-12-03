@@ -1,10 +1,7 @@
-/.DS_Store
-/.vscode
-/a.out
-/test.py
-/test2.ppm
-/test3.ppm
-/test4.ppm
-/test4.txt
-/test4B.ppm
-/test4B.txt
+.DS_Store
+.vscode
+
+bin/
+lib/libraylib.a
+
+output/test*.ppm

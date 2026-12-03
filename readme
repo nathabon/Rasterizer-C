@@ -1,7 +1,0 @@
-# Software rasterizer
-
-Ce projet de code, est un moteur de rendu 3D, uniqument sur le CPU. Le Makefile est fait pour mon support, donc un Mac M2. 
-
-Les performances sont plutot bonne étant donné que je n'utilise pas le GPU, avec environ (pour l'instant) 20 FPS pour 500k triangles. 
-
-Ma principale inspiration est la vido [Coding Adventure: Software Rasterizer](https://www.youtube.com/watch?v=yyJ-hdISgnw&t=1958s).

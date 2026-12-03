@@ -1,4 +1,4 @@
-#include "vectors.h"
+#include "vectors.hpp"
 #include <cmath>
 #include <iostream>
 #include <random>
@@ -92,6 +92,7 @@ float2 randomFloat2(float xMin, float xMax, float yMin, float yMax) {
 
 // Constructeurs
 float3::float3() : x(0.0f), y(0.0f), z(0.0f) {}
+float3::float3(float a) : x(a), y(a), z(a) {}
 float3::float3(float x_, float y_, float z_) : x(x_), y(y_), z(z_) {}
 
 // Opérateurs membres
@@ -101,6 +102,10 @@ std::ostream& operator<<(std::ostream& stream, const float3& obj) {
 
 float3 float3::operator+(const float3& obj) const {
     return float3(x + obj.x, y + obj.y, z + obj.z);
+}
+
+float3 float3::operator-() const {
+    return float3(-x, -y, -z);
 }
 
 float3 float3::operator-(const float3& obj) const {
@@ -118,7 +123,19 @@ void float3::operator-=(const float3& obj) {
     y -= obj.y;
     z -= obj.z;
 }
-   
+
+bool float3::operator==(const float3& obj) const {
+    return x == obj.x && y == obj.y && z == obj.z;
+}
+
+bool float3::operator!=(const float3& obj) const {
+    return x != obj.x || y != obj.y || z != obj.z;
+}
+
+std::string float3::toString() const {
+    return "float3<" + formatFloat(x) + ", " + formatFloat(y) + ", " + formatFloat(z) + ">";
+}
+
 
 // Méthodes
 float float3::length_sqr() const {
@@ -131,7 +148,8 @@ float float3::length() const {
 
 // Fonctions globales sur float3
 float3 normalize(const float3& obj) {
-    return obj / obj.length();
+    float l = obj.length();
+    return l == 1. ? obj : obj / l;
 }
 
 float dot(const float3& a, const float3& b) {
@@ -193,6 +211,10 @@ std::ostream& operator<<(std::ostream& stream, const float4& obj) {
 
 float4 float4::operator+(const float4& obj) const {
     return float4(x + obj.x, y + obj.y, z + obj.z, w + obj.w);
+}
+
+float4 float4::operator-() const {
+    return float4(-x, -y, -z, w);
 }
 
 float4 float4::operator-(const float4& obj) const {

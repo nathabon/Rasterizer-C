@@ -1,5 +1,5 @@
-#include "scene.h"
-#include "matrice.h"
+#include "scene.hpp"
+#include "matrice.hpp"
 #include <algorithm>
 #include <iostream>
 #include <fstream>
@@ -125,9 +125,8 @@ std::array<float3, 2> Triangle::getBounds() const {
     return { float3{minX, minY, minZ}, float3{maxX, maxY, maxZ} };
 }
 
-int sign(float n) {
-    if (n < 0.) return -1;
-    return 1;
+inline int sign(float n) {
+    return (n == 0.) ? 0 : ((n > 0.) ? 1 : -1);
 }
 
 inline int clamp(int n, int a, int b) {
@@ -192,14 +191,79 @@ void writeImageFileBuffer(std::string filename, std::vector<float> depthBuffer, 
     file.close();
 }
 
-Transformation emptyTransform() {
-    Transformation t;
-    t.scale = float3(1., 1., 1.);
 
-    return t;
+// MARK: Transformation
+Transformation::Transformation() : 
+    hasChanged(false), isCamera(false),
+    posMatrix(mat4::identity()), scaleMatrix(mat4::identity()), rotationMatrix(mat4::identity()),
+    pos(float3()), scale(float3(1.)), rotation(float3()) { }
+
+Transformation::Transformation(bool _isCamera) : 
+    hasChanged(false), isCamera(_isCamera),
+    posMatrix(mat4::identity()), scaleMatrix(mat4::identity()), rotationMatrix(mat4::identity()),
+    pos(float3()), scale(float3(1.)), rotation(float3()) { }
+
+Transformation::Transformation(float3 _pos, float3 _scale, float3 _rotation) : 
+    hasChanged(false), isCamera(false),
+    posMatrix(mat4::translation(_pos)), scaleMatrix(mat4::scale(_scale)), rotationMatrix(mat4::rotation(_rotation)),
+    pos(_pos), scale(_scale), rotation(_rotation) { }
+
+Transformation::Transformation(float3 _pos, float3 _scale, float3 _rotation, bool _isCamera) : 
+    hasChanged(false), isCamera(_isCamera),
+    posMatrix(mat4::translation(_pos)), scaleMatrix(mat4::scale(_scale)), rotationMatrix(mat4::rotation(_rotation)),
+    pos(_pos), scale(_scale), rotation(_rotation) { }
+
+
+void Transformation::forceChanges() {
+    hasChanged = true;
 }
 
-MaterialM::MaterialM() : name(""), illum(0), color(BLACK), map_kd(NULL), texH(0), texW(0), hasTexture(false) {}
+void Transformation::setPosition(const float3& p) {
+    if (p == pos) return ;
+    hasChanged = true;
+    pos = p;
+    posMatrix = mat4::translation(isCamera ? -pos : pos);
+}
+
+void Transformation::setScale(const float3& p) {
+    if (p == scale) return ;
+    hasChanged = true;
+    scale = p;
+    scaleMatrix = mat4::scale(scale);
+    scaleMatrix.print();
+}
+
+void Transformation::setRotation(const float3& p) {
+    if (p == rotation) return ;
+    hasChanged = true;
+    rotation = p;
+    rotationMatrix = isCamera ? mat4::rotationYXZ(rotation) : mat4::rotation(rotation);
+}
+
+mat4 Transformation::toMatrix() {
+    if (!hasChanged) return matrix;
+    hasChanged = false;
+    if (isCamera) {
+        matrix = rotationMatrix.transpose() * posMatrix;
+    } else {
+        matrix = posMatrix * rotationMatrix * scaleMatrix;
+        printf("pos\n");
+        posMatrix.print();
+        printf("rot\n");
+        rotationMatrix.print();
+        printf("scale\n");
+        scaleMatrix.print();
+        std::cout << "Matrix whole" << std::endl;
+        matrix.print();
+    }
+    
+    return matrix;
+}
+
+
+
+MaterialM::MaterialM() : 
+    name(""), illum(0), color(BLACK), map_kd(NULL), texH(0), texW(0), hasTexture(false) {}
 MaterialM::MaterialM(std::string name, int illum, Color color) : name(name), illum(illum), color(color), map_kd(NULL), texH(0), texW(0), hasTexture(false) {}
 MaterialM::MaterialM(std::string name, int illum, Image img) : name(name), illum(illum), color(BLACK), map_kd(LoadImageColors(img)), texH(img.height), texW(img.width), hasTexture(true) {}
 
@@ -207,7 +271,7 @@ MaterialM::MaterialM(std::string name, int illum, Image img) : name(name), illum
 MeshInfo::MeshInfo(std::string filename) {
     *this = MeshInfo::loadObj(filename);
     hasChanged = true;
-    transform = emptyTransform();
+    transform = Transformation();
 }
 
 MeshInfo::MeshInfo(std::string name, std::vector<Triangle> triangles) 
@@ -354,44 +418,51 @@ std::unordered_map<std::string, MaterialM> loadMtl(std::string filename) {
     return materials;
 }
 
-
+// MARK: Mesh transformations
 void MeshInfo::forceChanges() {
+    transform.forceChanges();
+}
+
+// void MeshInfo::updateMatrix() {
+//     matTransform = mat4::translation(transform.pos) * mat4::rotation(transform.rotation) * mat4::scale(transform.scale);
+// }
+
+void MeshInfo::setPosition(const float3& pos) {
+    transform.setPosition(pos);
     hasChanged = true;
 }
 
-void MeshInfo::updateMatrix() {
-    mat_transform = mat_translation(transform.pos) * mat_rotation(transform.rotation) * mat_scale(transform.scale);
-}
-
-void MeshInfo::setPosition(const float3& pos) {
-    transform.pos = pos;
-}
-
 void MeshInfo::setRotation(const float3& rotation) {
-    transform.rotation = rotation;
+    transform.setRotation(rotation);
+    hasChanged = true;
 }
 
 void MeshInfo::setScale(const float3& scale) {
-    transform.scale = scale;
+    transform.setScale(scale);
+    hasChanged = true;
 }
 
-float3 MeshInfo::toOwnSpace(const float4& v) const {
-    return to_float3(mat_transform * v);
+inline float3 MeshInfo::toModelSpace(const float3& v)  {
+    return transform.toMatrix() * v;
 }
 
-Triangle MeshInfo::toOwnSpace(const Triangle& t) const {
-    float3 A = toOwnSpace(to_float4(t.A));
-    float3 B = toOwnSpace(to_float4(t.B));
-    float3 C = toOwnSpace(to_float4(t.C));
-    float3 n = toOwnSpace(to_float4_vec(t.n));
+inline float3 MeshInfo::toModelSpace(const float4& v)  {
+    return to_float3(transform.toMatrix() * v);
+}
+
+Triangle MeshInfo::toModelSpace(const Triangle& t) {
+    float3 A = toModelSpace(to_float4(t.A));
+    float3 B = toModelSpace(to_float4(t.B));
+    float3 C = toModelSpace(to_float4(t.C));
+    float3 n = toModelSpace(to_float4_vec(t.n));
     return Triangle(A, B, C, t.tA, t.tB, t.tC, n, t.color);
 }
 
-std::vector<Triangle> MeshInfo::toOwnSpace() {
+std::vector<Triangle> MeshInfo::toModelSpace() {
     if (!hasChanged) return worldTriangles;
     std::vector<Triangle> res;
     for (const Triangle& t : triangles) {
-        res.push_back(toOwnSpace(t));
+        res.push_back(toModelSpace(t));
     }
     worldTriangles = res;
     hasChanged = false;
@@ -400,114 +471,113 @@ std::vector<Triangle> MeshInfo::toOwnSpace() {
 }
 
 //MARK: Scene
-Scene::Scene(int width, int height): width(width), height(height), fov(fov), ratio(ratio), imageBuffer(createEmptyColor(width, height)), depthBuffer(createEmptyDepthBuffer(width, height)) {
+Renderer::Renderer(int width, int height): width(width), height(height), fov(fov), ratio(ratio), imageBuffer(createEmptyColor(width, height)), depthBuffer(createEmptyDepthBuffer(width, height)) {
     // in_height = 2 * tanf(fov / 2.) * height;
     // in_width = ratio * in_height;
     half_height = height / 2.;
     half_width = width / 2.;
 
-    transform.scale = float3(1., 1., 1.);
-    transform.rotation = float3(0., 0., 0.);
+    cameraTransform = Transformation(true);
     forward = float3(0., 0., 1.);
     right = float3(1., 0., 0.);
     up = float3(0., 1., 0.);
     dir = float3(0., 0., 1.);
 }
 
-void Scene::writeImage(std::string filename) {
+void Renderer::writeImage(std::string filename) {
     writeImageFile(filename, imageBuffer, width, height);
 }
 
-void Scene::writeImageDepthBuffer(std::string filename) {
+void Renderer::writeImageDepthBuffer(std::string filename) {
     writeImageFileBuffer(filename, depthBuffer, width, height);
 }
 
-void Scene::setTransform(Transformation transform) {
+void Renderer::setCameraTransform(Transformation transform) {
     transform = transform;
     hasChanged = true;
 }
 
-void Scene::setPos(const float3& p) {
-    // mark changed if position differs
-    hasChanged = hasChanged || !(p.x == transform.pos.x && p.y == transform.pos.y && p.z == transform.pos.z);
-    transform.pos = p;
-}
-
-void Scene::addPos(const float3& p) {
-    transform.pos += p;
+void Renderer::setCameraPos(const float3& p) {
+    if (p == cameraTransform.pos) return;
+    cameraTransform.setPosition(p);
     hasChanged = true;
 }
 
-void Scene::setScale(const float3& p) {
-    transform.scale = p;
+void Renderer::addCameraPos(const float3& p) {
+    // TODO: change to better in Transformation
+    cameraTransform.setPosition(cameraTransform.pos + p);
     hasChanged = true;
 }
 
-void Scene::addScale(const float3& p) {
-    transform.scale += p;
+void Renderer::setCameraScale(const float3& p) {
+    if (p == cameraTransform.scale) return;
+    cameraTransform.setScale(p);
     hasChanged = true;
 }
 
-void Scene::setRotation(const float3& p) {
-    hasChanged = hasChanged || !(p.x == transform.rotation.x && p.y == transform.rotation.y && p.z == transform.rotation.z);
-    transform.rotation = p;
-    forward = normalize(float3(-sinf(p.y), sinf(p.x), cosf(p.y)));
-    right = normalize(float3(cosf(p.y), 0., sinf(p.y)));
+void Renderer::addCameraScale(const float3& p) {
+    // TODO: optimize
+    cameraTransform.setScale(cameraTransform.scale + p);
+    hasChanged = true;
+}
+
+void Renderer::setCameraRotation(const float3& p) {
+    if (p == cameraTransform.rotation) return;
+    // std::cout << "Setting camera rotation, from " << cameraTransform.rotation << " to " << p << std::endl;
+    cameraTransform.setRotation(p);
+    hasChanged = true;
+    float cp = cosf(p.x);
+    forward = float3(-sinf(p.y) * cp, sinf(p.x), cosf(p.y) * cp);
+    right = float3(cosf(p.y), 0., sinf(p.y));
 } 
 
-void Scene::addRotation(const float3& p) {
-    transform.rotation += p;
+
+void Renderer::forceChanges() {
+    cameraTransform.forceChanges();
     hasChanged = true;
 }
 
-void Scene::forceChanges() {
-    hasChanged = true;
-    updateMatrix();
+float3 Renderer::toCameraSpace(const float3& v) {
+    return cameraTransform.toMatrix() * v;
 }
 
-void Scene::updateMatrix() {
-    if (!hasChanged) return;
-    matTransformation = mat_rotation(transform.rotation) * mat_translation(-1 * transform.pos) * mat_scale(transform.scale);
-    hasChanged = false;
+float4 Renderer::toCameraSpace(const float4& v) {
+    return cameraTransform.toMatrix() * v;
 }
 
-float4 Scene::toWorldSpace(const float4& v) const {
-    return matTransformation * v;
-}
-
-float3 Scene::toScreen(const float3& p) const {
-    // if (p.z < 0.1f) return {INFINITY, INFINITY, INFINITY};
-    return float3(p.x / p.z * half_width + half_width, -p.y / p.z * half_height + half_height, p.z);
-}
-
-float3 Scene::toScreen(const float4& p) const {
-    // if (p.z == 0.01f) return {INFINITY, INFINITY, INFINITY};
-    return float3(p.x / p.z * half_width + half_width, -p.y / p.z * half_height + half_height, p.z);
-}
-
-Triangle Scene::toWorldSpace(const Triangle& T) const {
-    float3 A = to_float3(toWorldSpace(to_float4_pos(T.A)));
-    float3 B = to_float3(toWorldSpace(to_float4_pos(T.B)));
-    float3 C = to_float3(toWorldSpace(to_float4_pos(T.C)));
-    float3 n = to_float3(toWorldSpace(to_float4_vec(T.n)));
+Triangle Renderer::toCameraSpace(const Triangle& T) {
+    float3 A = to_float3(toCameraSpace(to_float4_pos(T.A)));
+    float3 B = to_float3(toCameraSpace(to_float4_pos(T.B)));
+    float3 C = to_float3(toCameraSpace(to_float4_pos(T.C)));
+    float3 n = to_float3(toCameraSpace(to_float4_vec(T.n)));
 
     return Triangle(A, B, C, T.tA, T.tB, T.tC, n, T.color);
 }
 
-std::vector<Triangle> Scene::toWorldSpace(const MeshInfo& mesh) const {
-    std::vector<Triangle> res;
-    for (const Triangle& t: mesh.triangles) {
-        res.push_back(toWorldSpace(mesh.toOwnSpace(t)));
-    }
+// std::vector<Triangle> Renderer::toCameraSpace(const MeshInfo& mesh) {
+//     std::vector<Triangle> res;
+//     for (const Triangle& t: mesh.triangles) {
+//         res.push_back(toCameraSpace(mesh.toModelSpace(t)));
+//     }
 
-    return res;
+//     return res;
+// }
+
+float3 Renderer::toScreenSpace(const float3& p) const {
+    // if (p.z < 0.1f) return {INFINITY, INFINITY, INFINITY};
+    return float3(p.x / p.z * half_width + half_width, -p.y / p.z * half_height + half_height, p.z);
+}
+
+float3 Renderer::toScreenSpace(const float4& p) const {
+    // if (p.z == 0.01f) return {INFINITY, INFINITY, INFINITY};
+    return float3(p.x / p.z * half_width + half_width, -p.y / p.z * half_height + half_height, p.z);
 }
 
 
-Triangle Scene::toScreen(const Triangle& T) const {
-    float3 a = toScreen(T.A);
-    float3 b = toScreen(T.B);
-    float3 c = toScreen(T.C);
+Triangle Renderer::toScreenSpace(const Triangle& T) const {
+    float3 a = toScreenSpace(T.A);
+    float3 b = toScreenSpace(T.B);
+    float3 c = toScreenSpace(T.C);
     // if (!std::isfinite(a.x) || !std::isfinite(b.x) || !std::isfinite(c.x)) return Triangle();
 
     return Triangle(a, b, c, T.tA, T.tB, T.tC, T.n, T.color);
@@ -515,8 +585,12 @@ Triangle Scene::toScreen(const Triangle& T) const {
 
 
 //MARK: renderTriangle
-void Scene::renderTriangle(const Triangle& T, bool debug) {
+void Renderer::renderTriangle(const Triangle& T, bool debug, std::vector<Color3>* imgB, std::vector<float>* depthB) {
     if (T == Triangle()) return;
+
+    const bool toBuffers = (imgB && depthB);
+    std::vector<Color3>& img = toBuffers ? *imgB : imageBuffer;
+    std::vector<float>& depth = toBuffers ? *depthB : depthBuffer;
 
     // Sommets écran : x,y projetés, z profondeur cam, 1/z pour perspective-correct
     struct V2 {
@@ -534,7 +608,7 @@ void Scene::renderTriangle(const Triangle& T, bool debug) {
     V2 v1 = { T.B.x, T.B.y, T.B.z, invz1, T.tB.x * invz1, T.tB.y * invz1 };
     V2 v2 = { T.C.x, T.C.y, T.C.z, invz2, T.tC.x * invz2, T.tC.y * invz2 };
 
-    // sort by Y then X (same que toi)
+    // sort by Y then X
     auto sortByYThenX = [](V2& a, V2& b) {
         if (a.y > b.y || (a.y == b.y && a.x > b.x)) std::swap(a, b);
     };
@@ -559,7 +633,7 @@ void Scene::renderTriangle(const Triangle& T, bool debug) {
     int midY = std::min(maxY, (int)std::ceil(v1.y));
     midY = clamp(midY, 0, height);
 
-    // scanlines : haut
+    // scanlines : up
     for (int y = minY; y < midY; ++y) {
         float fy = (float)y + 0.5f;
         float tA = edgeT(v0, v2, fy);
@@ -617,9 +691,9 @@ void Scene::renderTriangle(const Triangle& T, bool debug) {
 
             float z = 1.0f / invZ;
             int idx = y * width + x;
-            if (z < depthBuffer[idx]) {
-                depthBuffer[idx] = z;
-                imageBuffer[idx] = finalColor;
+            if (z < depth[idx]) {
+                depth[idx] = z;
+                img[idx] = finalColor;
             }
         }
     }
@@ -680,178 +754,6 @@ void Scene::renderTriangle(const Triangle& T, bool debug) {
 
             float z = 1.0f / invZ;
             int idx = y * width + x;
-            if (z < depthBuffer[idx]) {
-                depthBuffer[idx] = z;
-                imageBuffer[idx] = finalColor;
-            }
-        }
-    }
-}
-
-
-void Scene::renderTriangleToBuffers(const Triangle& T, std::vector<Color3>& img, std::vector<float>& depth, bool debug) {
-    if (T == Triangle()) return;
-
-    struct V2 {
-        float x, y, z;
-        float invZ;
-        float uInvZ, vInvZ; // uv * invZ
-    };
-
-    float invz0 = 1.0f / T.A.z;
-    float invz1 = 1.0f / T.B.z;
-    float invz2 = 1.0f / T.C.z;
-
-    V2 v0 = { T.A.x, T.A.y, T.A.z, invz0, T.tA.x * invz0, T.tA.y * invz0 };
-    V2 v1 = { T.B.x, T.B.y, T.B.z, invz1, T.tB.x * invz1, T.tB.y * invz1 };
-    V2 v2 = { T.C.x, T.C.y, T.C.z, invz2, T.tC.x * invz2, T.tC.y * invz2 };
-
-    auto sortByYThenX = [](V2& a, V2& b) {
-        if (a.y > b.y || (a.y == b.y && a.x > b.x)) std::swap(a, b);
-    };
-    sortByYThenX(v0, v1);
-    sortByYThenX(v0, v2);
-    sortByYThenX(v1, v2);
-
-    float area = (v1.x - v0.x) * (v2.y - v0.y) - (v2.x - v0.x) * (v1.y - v0.y);
-    if (fabsf(area) < 1e-6f) return;
-
-    auto edgeT = [](const V2& a, const V2& b, float y) {
-        float dy = b.y - a.y;
-        if (fabsf(dy) < 1e-6f) return 0.0f;
-        float t = (y - a.y) / dy;
-        return std::clamp(t, 0.0f, 1.0f);
-    };
-
-    auto interp = [](float a, float b, float t) { return a + t * (b - a); };
-
-    int minY = std::max(0, (int)std::floor(v0.y));
-    int maxY = std::min(height - 1, (int)std::ceil(v2.y));
-    int midY = std::min(maxY, (int)std::ceil(v1.y));
-    midY = clamp(midY, 0, height);
-
-    // --- scanlines haut/bas : même code, mais on écrit dans img/depth ---
-
-    // Partie haute
-    for (int y = minY; y < midY; ++y) {
-        float fy = (float)y + 0.5f;
-        float tA = edgeT(v0, v2, fy);
-        float tB = edgeT(v0, v1, fy);
-
-        float x1 = interp(v0.x, v2.x, tA);
-        float x2 = interp(v0.x, v1.x, tB);
-
-        float invZ1 = interp(v0.invZ, v2.invZ, tA);
-        float invZ2 = interp(v0.invZ, v1.invZ, tB);
-
-        float uInvZ1 = interp(v0.uInvZ, v2.uInvZ, tA);
-        float uInvZ2 = interp(v0.uInvZ, v1.uInvZ, tB);
-
-        float vInvZ1 = interp(v0.vInvZ, v2.vInvZ, tA);
-        float vInvZ2 = interp(v0.vInvZ, v1.vInvZ, tB);
-
-        if (x1 > x2) {
-            std::swap(x1, x2);
-            std::swap(invZ1, invZ2);
-            std::swap(uInvZ1, uInvZ2);
-            std::swap(vInvZ1, vInvZ2);
-        }
-
-        int minX = std::max(0, (int)std::floor(x1));
-        int maxX = std::min(width - 1, (int)std::ceil(x2));
-        if (maxX < minX) continue;
-        float dx = x2 - x1;
-        if (fabsf(dx) < 1e-6f) continue;
-
-        for (int x = minX; x <= maxX; ++x) {
-            float fx = (float)x + 0.5f;
-            float t = (fx - x1) / dx;
-            t = std::clamp(t, 0.0f, 1.0f);
-
-            float invZ = interp(invZ1, invZ2, t);
-            if (invZ <= 0.0f) continue;
-
-            float uInvZ = interp(uInvZ1, uInvZ2, t);
-            float vInvZ = interp(vInvZ1, vInvZ2, t);
-            float u = uInvZ / invZ;
-            float v = vInvZ / invZ;
-
-            Color3 finalColor = T.color;
-            if (currentHasTex && currentTexels) {
-                int texX = (int)std::floor(u * (currentTexW - 1));
-                int texY = (int)std::floor(v * (currentTexH - 1));
-                texX = std::clamp(texX, 0, currentTexW - 1);
-                texY = std::clamp(texY, 0, currentTexH - 1);
-                Color c = currentTexels[ texY * currentTexW + texX ];
-                finalColor = Color3{ c.r, c.g, c.b };
-            }
-
-            float z = 1.0f / invZ;
-            int idx = y * width + x;
-
-            if (z < depth[idx]) {
-                depth[idx] = z;
-                img[idx] = finalColor;
-            }
-        }
-    }
-
-    // Partie basse
-    for (int y = midY; y <= maxY; ++y) {
-        float fy = (float)y + 0.5f;
-        float tA = edgeT(v0, v2, fy);
-        float tB = edgeT(v1, v2, fy);
-
-        float x1 = interp(v0.x, v2.x, tA);
-        float x2 = interp(v1.x, v2.x, tB);
-
-        float invZ1 = interp(v0.invZ, v2.invZ, tA);
-        float invZ2 = interp(v1.invZ, v2.invZ, tB);
-
-        float uInvZ1 = interp(v0.uInvZ, v2.uInvZ, tA);
-        float uInvZ2 = interp(v1.uInvZ, v2.uInvZ, tB);
-
-        float vInvZ1 = interp(v0.vInvZ, v2.vInvZ, tA);
-        float vInvZ2 = interp(v1.vInvZ, v2.vInvZ, tB);
-
-        if (x1 > x2) {
-            std::swap(x1, x2);
-            std::swap(invZ1, invZ2);
-            std::swap(uInvZ1, uInvZ2);
-            std::swap(vInvZ1, vInvZ2);
-        }
-
-        int minX = std::max(0, (int)std::floor(x1));
-        int maxX = std::min(width - 1, (int)std::ceil(x2));
-        if (maxX < minX) continue;
-        float dx = x2 - x1;
-        if (fabsf(dx) < 1e-6f) continue;
-
-        for (int x = minX; x <= maxX; ++x) {
-            float fx = (float)x + 0.5f;
-            float t = (fx - x1) / dx;
-            t = std::clamp(t, 0.0f, 1.0f);
-
-            float invZ = interp(invZ1, invZ2, t);
-            if (invZ <= 0.0f) continue;
-
-            float uInvZ = interp(uInvZ1, uInvZ2, t);
-            float vInvZ = interp(vInvZ1, vInvZ2, t);
-            float u = uInvZ / invZ;
-            float v = vInvZ / invZ;
-
-            Color3 finalColor = T.color;
-            if (currentHasTex && currentTexels) {
-                int texX = (int)std::floor(u * (currentTexW - 1));
-                int texY = (int)std::floor(v * (currentTexH - 1));
-                texX = std::clamp(texX, 0, currentTexW - 1);
-                texY = std::clamp(texY, 0, currentTexH - 1);
-                Color c = currentTexels[ texY * currentTexW + texX ];
-                finalColor = Color3{ c.r, c.g, c.b };
-            }
-
-            float z = 1.0f / invZ;
-            int idx = y * width + x;
             if (z < depth[idx]) {
                 depth[idx] = z;
                 img[idx] = finalColor;
@@ -860,6 +762,178 @@ void Scene::renderTriangleToBuffers(const Triangle& T, std::vector<Color3>& img,
     }
 }
 
+
+// void renderTriangleToBuffers(const Triangle& T, std::vector<Color3>& img, std::vector<float>& depth, bool debug) {
+//     // TODO: use the above function and just change the outcome
+//     if (T == Triangle()) return;
+
+//     struct V2 {
+//         float x, y, z;
+//         float invZ;
+//         float uInvZ, vInvZ; // uv * invZ
+//     };
+
+//     float invz0 = 1.0f / T.A.z;
+//     float invz1 = 1.0f / T.B.z;
+//     float invz2 = 1.0f / T.C.z;
+
+//     V2 v0 = { T.A.x, T.A.y, T.A.z, invz0, T.tA.x * invz0, T.tA.y * invz0 };
+//     V2 v1 = { T.B.x, T.B.y, T.B.z, invz1, T.tB.x * invz1, T.tB.y * invz1 };
+//     V2 v2 = { T.C.x, T.C.y, T.C.z, invz2, T.tC.x * invz2, T.tC.y * invz2 };
+
+//     auto sortByYThenX = [](V2& a, V2& b) {
+//         if (a.y > b.y || (a.y == b.y && a.x > b.x)) std::swap(a, b);
+//     };
+//     sortByYThenX(v0, v1);
+//     sortByYThenX(v0, v2);
+//     sortByYThenX(v1, v2);
+
+//     float area = (v1.x - v0.x) * (v2.y - v0.y) - (v2.x - v0.x) * (v1.y - v0.y);
+//     if (fabsf(area) < 1e-6f) return;
+
+//     auto edgeT = [](const V2& a, const V2& b, float y) {
+//         float dy = b.y - a.y;
+//         if (fabsf(dy) < 1e-6f) return 0.0f;
+//         float t = (y - a.y) / dy;
+//         return std::clamp(t, 0.0f, 1.0f);
+//     };
+
+//     auto interp = [](float a, float b, float t) { return a + t * (b - a); };
+
+//     int minY = std::max(0, (int)std::floor(v0.y));
+//     int maxY = std::min(height - 1, (int)std::ceil(v2.y));
+//     int midY = std::min(maxY, (int)std::ceil(v1.y));
+//     midY = clamp(midY, 0, height);
+
+//     // --- scanlines haut/bas : même code, mais on écrit dans img/depth ---
+
+//     // Partie haute
+//     for (int y = minY; y < midY; ++y) {
+//         float fy = (float)y + 0.5f;
+//         float tA = edgeT(v0, v2, fy);
+//         float tB = edgeT(v0, v1, fy);
+
+//         float x1 = interp(v0.x, v2.x, tA);
+//         float x2 = interp(v0.x, v1.x, tB);
+
+//         float invZ1 = interp(v0.invZ, v2.invZ, tA);
+//         float invZ2 = interp(v0.invZ, v1.invZ, tB);
+
+//         float uInvZ1 = interp(v0.uInvZ, v2.uInvZ, tA);
+//         float uInvZ2 = interp(v0.uInvZ, v1.uInvZ, tB);
+
+//         float vInvZ1 = interp(v0.vInvZ, v2.vInvZ, tA);
+//         float vInvZ2 = interp(v0.vInvZ, v1.vInvZ, tB);
+
+//         if (x1 > x2) {
+//             std::swap(x1, x2);
+//             std::swap(invZ1, invZ2);
+//             std::swap(uInvZ1, uInvZ2);
+//             std::swap(vInvZ1, vInvZ2);
+//         }
+
+//         int minX = std::max(0, (int)std::floor(x1));
+//         int maxX = std::min(width - 1, (int)std::ceil(x2));
+//         if (maxX < minX) continue;
+//         float dx = x2 - x1;
+//         if (fabsf(dx) < 1e-6f) continue;
+
+//         for (int x = minX; x <= maxX; ++x) {
+//             float fx = (float)x + 0.5f;
+//             float t = (fx - x1) / dx;
+//             t = std::clamp(t, 0.0f, 1.0f);
+
+//             float invZ = interp(invZ1, invZ2, t);
+//             if (invZ <= 0.0f) continue;
+
+//             float uInvZ = interp(uInvZ1, uInvZ2, t);
+//             float vInvZ = interp(vInvZ1, vInvZ2, t);
+//             float u = uInvZ / invZ;
+//             float v = vInvZ / invZ;
+
+//             Color3 finalColor = T.color;
+//             if (currentHasTex && currentTexels) {
+//                 int texX = (int)std::floor(u * (currentTexW - 1));
+//                 int texY = (int)std::floor(v * (currentTexH - 1));
+//                 texX = std::clamp(texX, 0, currentTexW - 1);
+//                 texY = std::clamp(texY, 0, currentTexH - 1);
+//                 Color c = currentTexels[ texY * currentTexW + texX ];
+//                 finalColor = Color3{ c.r, c.g, c.b };
+//             }
+
+//             float z = 1.0f / invZ;
+//             int idx = y * width + x;
+
+//             if (z < depth[idx]) {
+//                 depth[idx] = z;
+//                 img[idx] = finalColor;
+//             }
+//         }
+//     }
+
+//     // Partie basse
+//     for (int y = midY; y <= maxY; ++y) {
+//         float fy = (float)y + 0.5f;
+//         float tA = edgeT(v0, v2, fy);
+//         float tB = edgeT(v1, v2, fy);
+
+//         float x1 = interp(v0.x, v2.x, tA);
+//         float x2 = interp(v1.x, v2.x, tB);
+
+//         float invZ1 = interp(v0.invZ, v2.invZ, tA);
+//         float invZ2 = interp(v1.invZ, v2.invZ, tB);
+
+//         float uInvZ1 = interp(v0.uInvZ, v2.uInvZ, tA);
+//         float uInvZ2 = interp(v1.uInvZ, v2.uInvZ, tB);
+
+//         float vInvZ1 = interp(v0.vInvZ, v2.vInvZ, tA);
+//         float vInvZ2 = interp(v1.vInvZ, v2.vInvZ, tB);
+
+//         if (x1 > x2) {
+//             std::swap(x1, x2);
+//             std::swap(invZ1, invZ2);
+//             std::swap(uInvZ1, uInvZ2);
+//             std::swap(vInvZ1, vInvZ2);
+//         }
+
+//         int minX = std::max(0, (int)std::floor(x1));
+//         int maxX = std::min(width - 1, (int)std::ceil(x2));
+//         if (maxX < minX) continue;
+//         float dx = x2 - x1;
+//         if (fabsf(dx) < 1e-6f) continue;
+
+//         for (int x = minX; x <= maxX; ++x) {
+//             float fx = (float)x + 0.5f;
+//             float t = (fx - x1) / dx;
+//             t = std::clamp(t, 0.0f, 1.0f);
+
+//             float invZ = interp(invZ1, invZ2, t);
+//             if (invZ <= 0.0f) continue;
+
+//             float uInvZ = interp(uInvZ1, uInvZ2, t);
+//             float vInvZ = interp(vInvZ1, vInvZ2, t);
+//             float u = uInvZ / invZ;
+//             float v = vInvZ / invZ;
+
+//             Color3 finalColor = T.color;
+//             if (currentHasTex && currentTexels) {
+//                 int texX = (int)std::floor(u * (currentTexW - 1));
+//                 int texY = (int)std::floor(v * (currentTexH - 1));
+//                 texX = std::clamp(texX, 0, currentTexW - 1);
+//                 texY = std::clamp(texY, 0, currentTexH - 1);
+//                 Color c = currentTexels[ texY * currentTexW + texX ];
+//                 finalColor = Color3{ c.r, c.g, c.b };
+//             }
+
+//             float z = 1.0f / invZ;
+//             int idx = y * width + x;
+//             if (z < depth[idx]) {
+//                 depth[idx] = z;
+//                 img[idx] = finalColor;
+//             }
+//         }
+//     }
+// }
 
 
 
@@ -878,24 +952,25 @@ inline float2 intersect(const float2& A, const float2& B, float t) {
 
 
 std::vector<Triangle> clipTriangleNear(const Triangle& T, float nearPlane) {
-    // 1) Booleens : qui est devant le near plane ?
+    // TODO: optimise to no compute every time
+    // 1) who is int front of nearPlane
     bool inA = (T.A.z >= nearPlane);
     bool inB = (T.B.z >= nearPlane);
     bool inC = (T.C.z >= nearPlane);
 
     int insideCount = (int)inA + (int)inB + (int)inC;
 
-    // Cas 1 : tout devant -> pas de clipping
+    // Case 1 : evrything good, no clipping
     if (insideCount == 3) {
         return { T };
     }
 
-    // Cas 2 : tout derrière -> triangle invisible
+    // Case 2 : everything back, return void
     if (insideCount == 0) {
         return {};
     }
 
-    // Helper : interpolation sur une arête (position + UV)
+    // interpolate on ridge
     auto intersectVertex = [&](const float3& P1, const float3& P2,
                                const float2& UV1, const float2& UV2,
                                float nearPlane,
@@ -914,14 +989,14 @@ std::vector<Triangle> clipTriangleNear(const Triangle& T, float nearPlane) {
 
     std::vector<Triangle> result;
 
-    // ----- Cas 3 : 1 point inside, 2 outside -----
+    // Case 3 : 1 point inside, 2 outside
     if (insideCount == 1) {
 
         float3 A, B, C;
         float2 tA, tB, tC;
 
-        // On réorganise pour que A = point inside,
-        // B et C = outside, avec les bons UV associés.
+        // we want that A = inside
+        // B et C = outside
 
         if (inA) {
             A = T.A; tA = T.tA;
@@ -931,19 +1006,19 @@ std::vector<Triangle> clipTriangleNear(const Triangle& T, float nearPlane) {
             A = T.B; tA = T.tB;
             B = T.C; tB = T.tC;
             C = T.A; tC = T.tA;
-        } else { // inC
+        } else {
             A = T.C; tA = T.tC;
             B = T.A; tB = T.tA;
             C = T.B; tC = T.tB;
         }
 
-        // Intersections des arêtes A-B et A-C avec le near plane
+        // intersections of A-B and A-C awith near plane
         float3 I1, I2;
         float2 tI1, tI2;
         intersectVertex(A, B, tA, tB, nearPlane, I1, tI1);
         intersectVertex(A, C, tA, tC, nearPlane, I2, tI2);
 
-        // Un seul triangle "rétréci" : A, I1, I2 (ou autre ordre cohérent)
+        // only one shoten triangle
         result.push_back(Triangle(
             A,  I1, I2,
             tA, tI1, tI2,
@@ -953,10 +1028,10 @@ std::vector<Triangle> clipTriangleNear(const Triangle& T, float nearPlane) {
         return result;
     }
 
-    // ----- Cas 4 : 2 points inside, 1 outside -----
+    // Case 4 : 2 points inside, 1 outside
     if (insideCount == 2) {
 
-        // On veut A,B = inside, C = outside, avec UV associés
+        // we want A,B = inside, C = outside
 
         float3 A, B, C;
         float2 tA, tB, tC;
@@ -973,14 +1048,14 @@ std::vector<Triangle> clipTriangleNear(const Triangle& T, float nearPlane) {
             B = T.C; tB = T.tC;
             C = T.B; tC = T.tB;
         }
-        else { // !inC
+        else {
             // A,B inside
             A = T.A; tA = T.tA;
             B = T.B; tB = T.tB;
             C = T.C; tC = T.tC;
         }
 
-        // Intersections des arêtes A-C et B-C
+        // intersections of A-C and B-C
         float3 I1, I2;
         float2 tI1, tI2;
         intersectVertex(A, C, tA, tC, nearPlane, I1, tI1);
@@ -1012,7 +1087,7 @@ std::vector<Triangle> clipTriangleNear(const Triangle& T, float nearPlane) {
 }
 
 
-inline bool isBackFaceCamera(const Triangle& T_cam) {
+bool isBackFaceCamera(const Triangle& T_cam) {
     float3 center = (T_cam.A + T_cam.B + T_cam.C) / 3.0f;
     float3 viewDir = normalize(-1 * center);
     float d = dot(T_cam.n, center);
@@ -1025,28 +1100,27 @@ inline bool isBehindCamera(const Triangle& T) {
 }
 
 //MARK: renderAll
-void Scene::renderAll(const std::vector<Triangle>& triangles) {
+void Renderer::renderAll(const std::vector<Triangle>& triangles) {
     std::vector<Triangle> rend;
-    rend.reserve(triangles.size()); // ça limite les realloc
+    rend.reserve(triangles.size());
 
     // Géométrie en parallèle
     #pragma omp parallel
     {
         std::vector<Triangle> localRend;
-        localRend.reserve(SIZE_ALLOC_THREAD); // taille arbitraire, ça évite trop de realloc
-
+        localRend.reserve(SIZE_ALLOC_THREAD);
         #pragma omp for nowait
         for (int i = 0; i < (int)triangles.size(); ++i) {
             const Triangle& T_world = triangles[i];
 
-            Triangle tCam = toWorldSpace(T_world);
-            if (isBehindCamera(tCam)) continue;
-            if (dot(tCam.A, tCam.n) > 0) continue;
+            Triangle tCam = toCameraSpace(T_world);
+            if (isBehindCamera(tCam)) continue; // behind
+            if (dot(tCam.A, tCam.n) > 0) continue; // backface
 
             std::vector<Triangle> clipped = clipTriangleNear(tCam, 0.1f);
 
             for (const Triangle& tc : clipped) {
-                Triangle Tp = toScreen(tc);
+                Triangle Tp = toScreenSpace(tc);
                 if (Tp == Triangle()) continue;
                 localRend.push_back(Tp);
             }
@@ -1059,7 +1133,8 @@ void Scene::renderAll(const std::vector<Triangle>& triangles) {
         }
     }
 
-    // Raster monothread (pour l'instant)
+    // monothread
+    // TODO: multithread for raster
     for (const Triangle& T_screen : rend) {
         renderTriangle(T_screen, true);
     }
@@ -1067,8 +1142,8 @@ void Scene::renderAll(const std::vector<Triangle>& triangles) {
 
 
 
-void Scene::renderAllBuff(const std::vector<Triangle>& triangles) {
-    // 1) Géométrie en parallèle : on remplit rend (triangles en écran)
+void Renderer::renderAllBuff(const std::vector<Triangle>& triangles) {
+    // TODO: use above function and change output / outcome
     std::vector<Triangle> rend;
     rend.reserve(triangles.size());
 
@@ -1081,14 +1156,14 @@ void Scene::renderAllBuff(const std::vector<Triangle>& triangles) {
         for (int i = 0; i < (int)triangles.size(); ++i) {
             const Triangle& T_world = triangles[i];
 
-            Triangle tCam = toWorldSpace(T_world);
+            Triangle tCam = toCameraSpace(T_world);
             if (isBehindCamera(tCam)) continue;
             if (dot(tCam.A, tCam.n) > 0) continue;
 
             std::vector<Triangle> clipped = clipTriangleNear(tCam, 0.1f);
 
             for (const Triangle& tc : clipped) {
-                Triangle Tp = toScreen(tc);
+                Triangle Tp = toScreenSpace(tc);
                 if (Tp == Triangle()) continue;
                 localRend.push_back(Tp);
             }
@@ -1099,8 +1174,6 @@ void Scene::renderAllBuff(const std::vector<Triangle>& triangles) {
             rend.insert(rend.end(), localRend.begin(), localRend.end());
         }
     }
-
-    // 2) Raster parallèle avec buffers locaux par thread
 
     int numThreads = omp_get_max_threads();
     int pixelCount = width * height;
@@ -1124,7 +1197,7 @@ void Scene::renderAllBuff(const std::vector<Triangle>& triangles) {
         #pragma omp for nowait
         for (int i = 0; i < (int)rend.size(); ++i) {
             const Triangle& T_screen = rend[i];
-            renderTriangleToBuffers(T_screen, img, dep, false);
+            renderTriangle(T_screen, false, &img, &dep);
         }
     }
 
@@ -1152,16 +1225,16 @@ void Scene::renderAllBuff(const std::vector<Triangle>& triangles) {
 
 
 
-void Scene::renderMesh(MeshInfo& mesh, bool useBuff) {
+void Renderer::renderMesh(MeshInfo& mesh, bool useBuff) {
     currentTexels = mesh.pixels;
     currentTexW = mesh.texW;
     currentTexH = mesh.texH;
     currentHasTex = mesh.hasTexture;
 
     if (useBuff) {
-        renderAllBuff(mesh.toOwnSpace());
+        renderAllBuff(mesh.toModelSpace());
     } else {
-        renderAll(mesh.toOwnSpace());
+        renderAll(mesh.toModelSpace());
     }
     
 
@@ -1171,14 +1244,14 @@ void Scene::renderMesh(MeshInfo& mesh, bool useBuff) {
 }
 
 
-void Scene::renderAll(std::vector<MeshInfo>& mesh) {
+void Renderer::renderAll(std::vector<MeshInfo>& mesh) {
     for (MeshInfo& m: mesh) {
         renderMesh(m, false);
     }
 }
 
 
-void Scene::renderTriangleLess(const Triangle& t) {
+void Renderer::renderTriangleLess(const Triangle& t) {
     Triangle2 T = {float2(t.A.x, t.A.y), float2(t.B.x, t.B.y), float2(t.C.x, t.C.y), t.color};
     std::array<float2, 2> bound = T.getBounds();
     float2 boundMin = bound[0];
@@ -1193,7 +1266,7 @@ void Scene::renderTriangleLess(const Triangle& t) {
 }
 
 
-void Scene::resetBuffer() {
+void Renderer::resetBuffer() {
     for (int i = 0; i < height * width; i++) {
         imageBuffer[i] = {0, 0, 0};
         depthBuffer[i] = INFINITY;
@@ -1203,7 +1276,7 @@ void Scene::resetBuffer() {
 
 
 //MARK: loadObj
-std::vector<Triangle> Scene::loadObj(std::string filename, float3 add) {
+std::vector<Triangle> Renderer::loadObj(std::string filename, float3 add) {
     return MeshInfo::loadObj(filename).triangles;
 }
 
